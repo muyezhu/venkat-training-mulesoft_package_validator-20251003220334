@@ -110,7 +110,8 @@ def check_yaml_content_rules(file_path, project_uses_secure_properties):
                 # Value is Mule encrypted.
                 if project_uses_secure_properties:
                     # This is expected and good practice if the project uses secure properties.
-                    issues.append(f"INFO: Key '{current_full_key_name}' has a Mule encrypted value. Length (encrypted part): {len(value_str[2:-1])}.")
+                    # Don't report INFO messages as they are not issues
+                    pass
                 else:
                     # This is unusual: value is encrypted, but no secure properties config was found project-wide.
                     # This might indicate a misconfiguration or an incomplete setup.
@@ -125,6 +126,20 @@ def check_yaml_content_rules(file_path, project_uses_secure_properties):
                 key_lower = current_full_key_name.lower()
                 for keyword in SENSITIVE_KEYWORDS:
                     if keyword in key_lower:
+                        # Special handling for 'key' keyword - avoid false positives for file declarations
+                        if keyword == 'key':
+                            # Check if this is likely a file declaration or configuration setting
+                            # Common patterns that are not secrets:
+                            # - keystore.file, key.file (file references)
+                            # - keystore.type, key.type (configuration types)
+                            # - keystore.alias (certificate aliases)
+                            if any(pattern in key_lower for pattern in ['.file', '.type', '.alias', 'keystore.']):
+                                # Check if the value looks like a filename, type, or alias (not a secret)
+                                if ('.' in value_str and len(value_str) < 100 and not is_potential_generic_secret) or \
+                                   value_str.upper() in ['JKS', 'JCEKS', 'PKCS12', 'PEM', 'DER', 'RSA', 'DSA', 'EC']:
+                                    # This appears to be a file declaration or type, not a secret
+                                    continue
+                        
                         # The key name itself suggests sensitivity (e.g., "password", "api.key").
                         if project_uses_secure_properties:
                             # Project supports encryption, but this specific sensitive key has a plaintext value.

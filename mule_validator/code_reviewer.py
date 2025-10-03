@@ -38,20 +38,49 @@ def check_flow_names(root, namespaces):
     """
     Checks for issues with flow names in the XML configuration.
     - Flow names should comply with camel case format and contain only alphanumeric characters.
+    - Special handling for APIKit-generated flow names with HTTP verbs.
 
     :param root: The root element of the parsed XML.
     :param namespaces: A dictionary of XML namespaces used in the MuleSoft configuration.
     :return: A list of issues found related to flow names.
     """
     issues = []
+    # Common HTTP verbs used in APIKit-generated flows
+    http_verbs = ['get:', 'post:', 'put:', 'delete:', 'patch:', 'head:', 'options:']
+    
     for flow in root.findall(".//mule:flow", namespaces=namespaces):
         name = flow.get("name")
         if not name:
             issues.append("Flow is missing a name attribute.")
-        elif not is_camel_case(name):
-            issues.append(f"Flow name '{name}' does not comply with camel case format.")
-        elif not re.match(r'^[a-zA-Z0-9]+$', name):
-            issues.append(f"Flow name '{name}' contains invalid characters.")
+            continue
+        
+        # Check if this is an APIKit-generated flow name (starts with HTTP verb)
+        is_apikit_flow = any(name.lower().startswith(verb) for verb in http_verbs)
+        
+        if is_apikit_flow:
+            # For APIKit flows, extract the resource name between the verb and the config suffix
+            # Format: verb:\resourceName:config-name
+            # Example: get:\activeEmployees:abc-xyz-integrationServices-config
+            parts = name.split(':', 2)  # Split into at most 3 parts
+            if len(parts) >= 2:
+                # Extract the resource name (the part after the verb)
+                resource_name = parts[1]
+                # Remove leading backslash if present
+                if resource_name.startswith('\\'):
+                    resource_name = resource_name[1:]
+                
+                # Only validate the resource name for camelCase, not the entire flow name
+                if resource_name and not is_camel_case(resource_name):
+                    issues.append(f"APIKit flow resource name '{resource_name}' in flow '{name}' does not comply with camel case format.")
+                elif resource_name and not re.match(r'^[a-zA-Z0-9]+$', resource_name):
+                    issues.append(f"APIKit flow resource name '{resource_name}' in flow '{name}' contains invalid characters.")
+        else:
+            # For non-APIKit flows, validate the entire name as before
+            if not is_camel_case(name):
+                issues.append(f"Flow name '{name}' does not comply with camel case format.")
+            elif not re.match(r'^[a-zA-Z0-9]+$', name):
+                issues.append(f"Flow name '{name}' contains invalid characters.")
+    
     return issues
 
 def check_http_listener(root, namespaces):

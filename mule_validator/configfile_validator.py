@@ -41,6 +41,27 @@ GENERIC_SECRET_PATTERN = re.compile(r'[a-zA-Z0-9+/=]{32,}')
 # Keywords that often indicate a property key is for a sensitive value.
 SENSITIVE_KEYWORDS = ['password', 'secret', 'key', 'token', 'credentials', 'apikey']
 
+def _tokenize_key_name(key_name):
+    """Break a key path into case-insensitive tokens for keyword matching."""
+    if not key_name:
+        return []
+
+    # Split on characters commonly used as separators in Mule property keys.
+    segments = re.split(r'[\.|\-|_|:]+', key_name)
+    tokens = []
+    camel_case_pattern = re.compile(r'[A-Z]?[a-z]+|[A-Z]+(?=[A-Z]|$)|\d+')
+
+    for segment in segments:
+        if not segment:
+            continue
+        # Further split potential camelCase or PascalCase segments.
+        matches = camel_case_pattern.findall(segment)
+        if matches:
+            tokens.extend(match.lower() for match in matches if match)
+        else:
+            tokens.append(segment.lower())
+    return tokens
+
 def check_yaml_content_rules(file_path, project_uses_secure_properties):
     """
     Checks the content of a given YAML file for potential plaintext secrets or
@@ -108,10 +129,7 @@ def check_yaml_content_rules(file_path, project_uses_secure_properties):
 
             if is_mule_encrypted:
                 # Value is Mule encrypted.
-                if project_uses_secure_properties:
-                    # This is expected and good practice if the project uses secure properties.
-                    issues.append(f"INFO: Key '{current_full_key_name}' has a Mule encrypted value. Length (encrypted part): {len(value_str[2:-1])}.")
-                else:
+                if not project_uses_secure_properties:
                     # This is unusual: value is encrypted, but no secure properties config was found project-wide.
                     # This might indicate a misconfiguration or an incomplete setup.
                     issues.append(f"WARNING: Key '{current_full_key_name}' has a Mule encrypted value, but Mule Secure Properties configuration was not detected project-wide.")
@@ -122,17 +140,29 @@ def check_yaml_content_rules(file_path, project_uses_secure_properties):
             # Keyword-based check for sensitive data (only if not already Mule encrypted).
             # This avoids redundant warnings if a sensitive key is already properly encrypted.
             if not is_mule_encrypted:
-                key_lower = current_full_key_name.lower()
+                tokens = _tokenize_key_name(current_full_key_name)
                 for keyword in SENSITIVE_KEYWORDS:
-                    if keyword in key_lower:
-                        # The key name itself suggests sensitivity (e.g., "password", "api.key").
-                        if project_uses_secure_properties:
-                            # Project supports encryption, but this specific sensitive key has a plaintext value.
-                            issues.append(f"WARNING: Key '{current_full_key_name}' (contains sensitive keyword '{keyword}') has a plaintext value, but the project supports Mule encryption. Consider encrypting. Value excerpt: '{value_str[:10]}...'")
-                        else:
-                            # Project does not support encryption, and this sensitive key has a plaintext value. High risk.
-                            issues.append(f"WARNING: Key '{current_full_key_name}' (contains sensitive keyword '{keyword}') may contain plaintext sensitive data, and the project does not appear to use Mule encryption. Value excerpt: '{value_str[:10]}...'")
-                        break # Found one sensitive keyword match for this key, no need to check others.
+                    if keyword == 'key':
+                        # Only consider explicit "key" tokens to avoid false positives (e.g., "keystore").
+                        if keyword not in tokens:
+                            continue
+                    elif keyword not in tokens and not any(keyword in token for token in tokens):
+                        continue
+
+                    # The key name itself suggests sensitivity (e.g., "password", "api.key").
+                    if project_uses_secure_properties:
+                        # Project supports encryption, but this specific sensitive key has a plaintext value.
+                        issues.append(
+                            f"WARNING: Key '{current_full_key_name}' (contains sensitive keyword '{keyword}') has a plaintext value,"
+                            f" but the project supports Mule encryption. Consider encrypting. Value excerpt: '{value_str[:10]}...'"
+                        )
+                    else:
+                        # Project does not support encryption, and this sensitive key has a plaintext value. High risk.
+                        issues.append(
+                            f"WARNING: Key '{current_full_key_name}' (contains sensitive keyword '{keyword}') may contain plaintext sensitive data,"
+                            f" and the project does not appear to use Mule encryption. Value excerpt: '{value_str[:10]}...'"
+                        )
+                    break  # Found one sensitive keyword match for this key, no need to check others.
 
     _find_issues_in_yaml_data(data) # Start the recursive check from the root of the YAML data.
     return issues

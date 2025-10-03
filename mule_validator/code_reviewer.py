@@ -34,6 +34,24 @@ def _contains_secure_properties_config(root, namespaces):
     # XPath search for the secure-properties:config element.
     return root.find(".//secure-properties:config", namespaces=namespaces) is not None
 
+HTTP_VERBS = {'get', 'post', 'put', 'delete', 'patch', 'head', 'options'}
+
+def _extract_flow_segment_for_validation(name):
+    """Return the flow segment that should be validated for naming rules."""
+    if not name:
+        return None
+
+    lower_name = name.lower()
+    for verb in HTTP_VERBS:
+        prefix = f"{verb}:"
+        if lower_name.startswith(prefix):
+            parts = name.split(':', 2)
+            if len(parts) >= 2:
+                segment = parts[1].lstrip('\\/')
+                return segment or None
+            return None
+    return name
+
 def check_flow_names(root, namespaces):
     """
     Checks for issues with flow names in the XML configuration.
@@ -48,9 +66,15 @@ def check_flow_names(root, namespaces):
         name = flow.get("name")
         if not name:
             issues.append("Flow is missing a name attribute.")
-        elif not is_camel_case(name):
+            continue
+
+        segment_to_validate = _extract_flow_segment_for_validation(name)
+        if not segment_to_validate:
+            continue
+
+        if not is_camel_case(segment_to_validate):
             issues.append(f"Flow name '{name}' does not comply with camel case format.")
-        elif not re.match(r'^[a-zA-Z0-9]+$', name):
+        elif not re.match(r'^[a-zA-Z0-9]+$', segment_to_validate):
             issues.append(f"Flow name '{name}' contains invalid characters.")
     return issues
 

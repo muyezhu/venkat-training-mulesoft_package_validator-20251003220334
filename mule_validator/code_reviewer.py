@@ -38,6 +38,7 @@ def check_flow_names(root, namespaces):
     """
     Checks for issues with flow names in the XML configuration.
     - Flow names should comply with camel case format and contain only alphanumeric characters.
+    - Handles APIkit-generated flow names by validating only the relevant part.
 
     :param root: The root element of the parsed XML.
     :param namespaces: A dictionary of XML namespaces used in the MuleSoft configuration.
@@ -48,10 +49,26 @@ def check_flow_names(root, namespaces):
         name = flow.get("name")
         if not name:
             issues.append("Flow is missing a name attribute.")
-        elif not is_camel_case(name):
-            issues.append(f"Flow name '{name}' does not comply with camel case format.")
-        elif not re.match(r'^[a-zA-Z0-9]+$', name):
-            issues.append(f"Flow name '{name}' contains invalid characters.")
+            continue
+
+        # Check for APIkit-generated names like 'get:\\activeEmployees:config'
+        if ":\\" in name and ":" in name.split(":\\")[1]:
+            # Extract the actual flow name part, e.g., 'activeEmployees'
+            try:
+                flow_name_part = name.split(":\\")[1].split(":")[0]
+                if not is_camel_case(flow_name_part):
+                    issues.append(f"Flow name part '{flow_name_part}' in '{name}' does not comply with camel case format.")
+                elif not re.match(r'^[a-zA-Z0-9]+$', flow_name_part):
+                    issues.append(f"Flow name part '{flow_name_part}' in '{name}' contains invalid characters.")
+            except IndexError:
+                # Handle cases where the split doesn't work as expected
+                issues.append(f"Could not parse APIkit flow name '{name}' correctly.")
+        else:
+            # Standard flow name validation
+            if not is_camel_case(name):
+                issues.append(f"Flow name '{name}' does not comply with camel case format.")
+            elif not re.match(r'^[a-zA-Z0-9]+$', name):
+                issues.append(f"Flow name '{name}' contains invalid characters.")
     return issues
 
 def check_http_listener(root, namespaces):
